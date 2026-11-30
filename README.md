@@ -106,7 +106,7 @@ Remove an emoji reaction from a message in a public channel, private channel, or
   - `emoji` (string, required): The name of the emoji to remove as a reaction (without colons). Example: `thumbsup`, `heart`, `rocket`.
 
 ### 8. users_search:
-Search for users by name, email, or display name. Returns user details and DM channel ID if available.
+Search for users by name, email, or display name. Returns user details (including an `AvatarURL` column with the profile photo, 512px when available) and DM channel ID if available.
 
 > **Note:** For OAuth tokens (`xoxp`/`xoxb`), this tool searches the local users cache using pattern matching. For browser session tokens (`xoxc`/`xoxd`), it uses the Slack edge API for real-time search.
 
