@@ -75,6 +75,7 @@ type UserSearchResult struct {
 	DisplayName string `csv:"DisplayName"`
 	Email       string `csv:"Email"`
 	Title       string `csv:"Title"`
+	AvatarURL   string `csv:"AvatarURL"`
 	DMChannelID string `csv:"DMChannelID"`
 }
 
@@ -559,6 +560,18 @@ func (ch *ConversationsHandler) ReactionsRemoveHandler(ctx context.Context, requ
 	return mcp.NewToolResultText(fmt.Sprintf("Successfully removed :%s: reaction from message %s in channel %s", params.emoji, params.timestamp, params.channel)), nil
 }
 
+// profileAvatarURL returns the largest square profile photo Slack provides
+// (512px when set, else the original upload, else smaller sizes). These URLs
+// are served from Slack's public CDN, so callers can embed them directly.
+func profileAvatarURL(p slack.UserProfile) string {
+	for _, u := range []string{p.Image512, p.ImageOriginal, p.Image192, p.Image72, p.Image48} {
+		if u != "" {
+			return u
+		}
+	}
+	return ""
+}
+
 func (ch *ConversationsHandler) UsersSearchHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	ch.logger.Debug("UsersSearchHandler called", zap.Any("params", request.Params))
 
@@ -607,6 +620,7 @@ func (ch *ConversationsHandler) UsersSearchHandler(ctx context.Context, request 
 			DisplayName: user.Profile.DisplayName,
 			Email:       user.Profile.Email,
 			Title:       user.Profile.Title,
+			AvatarURL:   profileAvatarURL(user.Profile),
 			DMChannelID: dmChannelID,
 		})
 	}
