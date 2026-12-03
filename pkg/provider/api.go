@@ -641,6 +641,7 @@ func New(transport string, logger *zap.Logger) *ApiProvider {
 	xoxbToken := os.Getenv("SLACK_MCP_XOXB_TOKEN")
 	xoxcToken := os.Getenv("SLACK_MCP_XOXC_TOKEN")
 	xoxdToken := os.Getenv("SLACK_MCP_XOXD_TOKEN")
+	dbdToken := os.Getenv("SLACK_MCP_DBD_TOKEN")
 
 	// Warn if both user and bot tokens are set
 	if xoxpToken != "" && xoxbToken != "" {
@@ -682,7 +683,7 @@ func New(transport string, logger *zap.Logger) *ApiProvider {
 		logger.Fatal("Authentication required: Either SLACK_MCP_XOXP_TOKEN, SLACK_MCP_XOXB_TOKEN, or both SLACK_MCP_XOXC_TOKEN and SLACK_MCP_XOXD_TOKEN must be provided")
 	}
 
-	authProvider, err = auth.NewValueAuth(xoxcToken, xoxdToken)
+	authProvider, err = newBrowserSessionAuth(xoxcToken, xoxdToken, dbdToken)
 	if err != nil {
 		logger.Fatal("Failed to create auth provider with XOXC/XOXD tokens", zap.Error(err))
 	}

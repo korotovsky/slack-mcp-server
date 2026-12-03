@@ -11,7 +11,7 @@ For [Claude Desktop](https://claude.ai/download) users, you can use the DXT exte
 3. Drag and drop the downloaded .dxt file to install it and click "Install".
 5. Fill all required configuration fields
     - Authentication method: `xoxc/xoxd`, `xoxp`, or `xoxb`.
-    - Value for `SLACK_MCP_XOXC_TOKEN` and `SLACK_MCP_XOXD_TOKEN` in case of `xoxc/xoxd` method, `SLACK_MCP_XOXP_TOKEN` in case of `xoxp`, or `SLACK_MCP_XOXB_TOKEN` in case of `xoxb`.
+    - Value for `SLACK_MCP_XOXC_TOKEN` and `SLACK_MCP_XOXD_TOKEN` (plus `SLACK_MCP_DBD_TOKEN` if Slack answers `403 Forbidden`) in case of `xoxc/xoxd` method, `SLACK_MCP_XOXP_TOKEN` in case of `xoxp`, or `SLACK_MCP_XOXB_TOKEN` in case of `xoxb`.
     - You may also enable `Add Message Tool` to allow posting messages to channels.
     - You may also change User-Agent if needed if you have Enterprise Slack.
 6. Enable MCP Server.
@@ -95,7 +95,8 @@ Open your `claude_desktop_config.json` and add the mcp server to the list of `mc
       ],
       "env": {
         "SLACK_MCP_XOXC_TOKEN": "xoxc-...",
-        "SLACK_MCP_XOXD_TOKEN": "xoxd-..."
+        "SLACK_MCP_XOXD_TOKEN": "xoxd-...",
+        "SLACK_MCP_DBD_TOKEN": "v1-signed-..."
       }
     }
   }
@@ -143,13 +144,16 @@ Open your `claude_desktop_config.json` and add the mcp server to the list of `mc
         "SLACK_MCP_XOXC_TOKEN",
         "-e",
         "SLACK_MCP_XOXD_TOKEN",
+        "-e",
+        "SLACK_MCP_DBD_TOKEN",
         "ghcr.io/korotovsky/slack-mcp-server",
         "--transport",
         "stdio"
       ],
       "env": {
         "SLACK_MCP_XOXC_TOKEN": "xoxc-...",
-        "SLACK_MCP_XOXD_TOKEN": "xoxd-..."
+        "SLACK_MCP_XOXD_TOKEN": "xoxd-...",
+        "SLACK_MCP_DBD_TOKEN": "v1-signed-..."
       }
     }
   }
@@ -228,11 +232,13 @@ For detailed information about all environment variables, see [Environment Varia
 ```bash
 export SLACK_MCP_XOXC_TOKEN=xoxc-...
 export SLACK_MCP_XOXD_TOKEN=xoxd-...
+export SLACK_MCP_DBD_TOKEN=v1-signed-...
 
 docker pull ghcr.io/korotovsky/slack-mcp-server:latest
 docker run -i --rm \
   -e SLACK_MCP_XOXC_TOKEN \
   -e SLACK_MCP_XOXD_TOKEN \
+  -e SLACK_MCP_DBD_TOKEN \
   ghcr.io/korotovsky/slack-mcp-server:latest --transport stdio
 ```
 
@@ -259,6 +265,7 @@ docker-compose up -d
 |-----------------------------------|-----------|---------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `SLACK_MCP_XOXC_TOKEN`            | Yes*      | `nil`                     | Slack browser token (`xoxc-...`)                                                                                                                                                                                                                                                          |
 | `SLACK_MCP_XOXD_TOKEN`            | Yes*      | `nil`                     | Slack browser cookie `d` (`xoxd-...`)                                                                                                                                                                                                                                                     |
+| `SLACK_MCP_DBD_TOKEN`             | No        | `nil`                     | Slack browser cookie `dbd` (`v1-signed-...`), sent together with `d` for xoxc/xoxd. Set it when Slack rejects the session with `403 Forbidden`                                                                                                                                            |
 | `SLACK_MCP_XOXP_TOKEN`            | Yes*      | `nil`                     | User OAuth token (`xoxp-...`) — alternative to xoxc/xoxd                                                                                                                                                                                                                                  |
 | `SLACK_MCP_PORT`                  | No        | `13080`                   | Port for the MCP server to listen on                                                                                                                                                                                                                                                      |
 | `SLACK_MCP_HOST`                  | No        | `127.0.0.1`               | Host for the MCP server to listen on                                                                                                                                                                                                                                                      |

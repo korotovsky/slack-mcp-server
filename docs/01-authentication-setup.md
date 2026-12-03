@@ -28,6 +28,17 @@ Token value is printed right after the executed command (it starts with
 - Press Ctrl+C or Cmd+C to copy it's value to clipboard.
 - Save it for later.
 
+##### Lookup `SLACK_MCP_DBD_TOKEN`
+
+Slack may reject a session that sends only the `d` cookie with `403 Forbidden` (the server exits with
+`Authentication failed - check your Slack tokens`). In that case also provide the `dbd` cookie:
+
+- In the same "Application" -> "Cookies" view, select the `https://app.slack.com` entry.
+- Find the cookie with the name `dbd` (domain `.slack.com`). Its value starts with `v1-signed-`.
+- Copy its value and set it as `SLACK_MCP_DBD_TOKEN`.
+
+The `dbd` value can expire. If `403 Forbidden` comes back later, copy a fresh value.
+
 #### Option 2: Using `SLACK_MCP_XOXP_TOKEN` (User OAuth)
 
 Instead of using browser-based tokens (`xoxc`/`xoxd`), you can use a User OAuth token:

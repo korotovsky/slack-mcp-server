@@ -30,6 +30,7 @@
         "SLACK_MCP_DXT": "true",
         "SLACK_MCP_XOXC_TOKEN": "${user_config.xoxc_token}",
         "SLACK_MCP_XOXD_TOKEN": "${user_config.xoxd_token}",
+        "SLACK_MCP_DBD_TOKEN": "${user_config.dbd_token}",
         "SLACK_MCP_XOXP_TOKEN": "${user_config.xoxp_token}",
         "SLACK_MCP_XOXB_TOKEN": "${user_config.xoxb_token}",
         "SLACK_MCP_USER_AGENT": "${user_config.user_agent}",
@@ -68,6 +69,13 @@
       "type": "string",
       "title": "Value for xoxd-... token",
       "description": "The xoxd-... token for Slack MCP Server. This token is used to authenticate the server with Slack's API. Please see https://github.com/korotovsky/slack-mcp-server/blob/master/docs/01-authentication-setup.md#lookup-slack_mcp_xoxd_token info on how to obtain it.",
+      "sensitive": true,
+      "required": false
+    },
+    "dbd_token": {
+      "type": "string",
+      "title": "Value for dbd cookie",
+      "description": "The dbd browser cookie for Slack MCP Server. Use it together with xoxc/xoxd when Slack rejects the session with 403 Forbidden. Please see https://github.com/korotovsky/slack-mcp-server/blob/master/docs/01-authentication-setup.md#lookup-slack_mcp_dbd_token info on how to obtain it.",
       "sensitive": true,
       "required": false
     },
