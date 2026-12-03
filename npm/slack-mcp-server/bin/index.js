@@ -22,6 +22,9 @@ function resolveBinaryPath() {
         if (process.env.SLACK_MCP_XOXD_TOKEN === '${user_config.xoxd_token}') {
             process.env.SLACK_MCP_XOXD_TOKEN = '';
         }
+        if (process.env.SLACK_MCP_DBD_TOKEN === '${user_config.dbd_token}') {
+            process.env.SLACK_MCP_DBD_TOKEN = '';
+        }
         if (process.env.SLACK_MCP_XOXP_TOKEN === '${user_config.xoxp_token}') {
             process.env.SLACK_MCP_XOXP_TOKEN = '';
         }
