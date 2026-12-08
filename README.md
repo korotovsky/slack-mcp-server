@@ -231,6 +231,21 @@ Use `--blocks` for interactive UI rather than ordinary replies. Keep long
 answers concise or split them at paragraph boundaries; Slack may still collapse
 long messages.
 
+To show images, pass `--attach <file>` once per png, jpg, jpeg, or gif:
+
+```sh
+SLACK_MCP_ADD_MESSAGE_TOOL=C123 slack-cli conversations add C123 \
+  --thread-ts 123.456 --text-file /tmp/caption.txt --content-type text/mrkdwn \
+  --attach /tmp/before.png --attach /tmp/after.png
+```
+
+The CLI uploads each file privately, waits until Slack has processed it, and
+posts one message: the text, then one image block per file. Text is optional.
+The message still returns its `ts`. The token needs the `files:write` scope
+(plus `files:read` to poll the upload). Because the text moves into a section
+block, `text/mrkdwn` and `text/plain` text is limited to 3000 characters; post
+longer text as a separate message.
+
 ## Output
 
 Successful commands print valid JSON by default. Table results (channels,

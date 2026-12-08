@@ -144,6 +144,7 @@ func conversationsSearchCommand(cfg *config.Config) *cobra.Command {
 
 func conversationsAddCommand(cfg *config.Config) *cobra.Command {
 	var text, textFile, threadTS, contentType, blocks string
+	var attachments []string
 	cmd := &cobra.Command{
 		Use:   "add <channel>",
 		Short: "Post a message (requires SLACK_MCP_ADD_MESSAGE_TOOL)",
@@ -168,6 +169,9 @@ func conversationsAddCommand(cfg *config.Config) *cobra.Command {
 			putStr(a, "text", text)
 			putStr(a, "thread_ts", threadTS)
 			putStr(a, "blocks", blocks)
+			if len(attachments) > 0 {
+				a["attachments"] = attachments
+			}
 			return emit(cmd, cfg, "conversations_add_message", h.ConversationsAddMessageHandler, a)
 		},
 	}
@@ -177,6 +181,7 @@ func conversationsAddCommand(cfg *config.Config) *cobra.Command {
 	f.StringVar(&threadTS, "thread-ts", "", "post into this thread (timestamp 1234567890.123456)")
 	f.StringVar(&contentType, "content-type", "text/markdown", "text/markdown (Block Kit), text/mrkdwn (native Slack text), or text/plain")
 	f.StringVar(&blocks, "blocks", "", "raw Slack Block Kit JSON array (overrides text rendering)")
+	f.StringArrayVar(&attachments, "attach", nil, "upload a png, jpg, jpeg, or gif and show it below the text (repeatable; needs files:write)")
 	cmd.MarkFlagsMutuallyExclusive("text", "text-file")
 	return cmd
 }

@@ -142,6 +142,7 @@ agent never posts or mutates by accident. The allowlist forms (`C123,D456`, or
 SLACK_MCP_ADD_MESSAGE_TOOL=true  slack-cli conversations add <channel> -t "hello" [--thread-ts 123.456] [--content-type text/mrkdwn|text/markdown|text/plain]
 SLACK_MCP_ADD_MESSAGE_TOOL=true  slack-cli conversations add <channel> --text-file /tmp/reply.txt --content-type text/mrkdwn
 SLACK_MCP_ADD_MESSAGE_TOOL=true  slack-cli conversations add <channel> --blocks '<Block Kit JSON array>'
+SLACK_MCP_ADD_MESSAGE_TOOL=true  slack-cli conversations add <channel> --text-file /tmp/caption.txt --content-type text/mrkdwn --attach /tmp/shot.png [--attach /tmp/other.png]
 SLACK_MCP_ADD_MESSAGE_TOOL=true  slack-cli conversations edit <channel> <ts> --text-file /tmp/fix.txt --content-type text/mrkdwn   # replaces a message you posted; same flags as add, no --thread-ts
 SLACK_MCP_MARK_TOOL=true         slack-cli conversations mark <channel> [--ts 123.456]
 SLACK_MCP_REACTION_TOOL=true     slack-cli reactions add <channel> <timestamp> --emoji rocket
@@ -178,6 +179,16 @@ SLACK_MCP_ADD_MESSAGE_TOOL=C123 slack-cli conversations add C123 \
   shell commands: `-t "first\nsecond"` sends literal `\n`, not a line break.
 - Keep answers concise; split long answers at paragraph boundaries. Native
   text avoids section-block collapse, but Slack can still collapse long messages.
+
+### Post images
+
+`--attach <file>` (repeatable) uploads a png, jpg, jpeg, or gif privately and
+posts it as an image block below the text, in the same message, so you still
+get one `ts`. Text is optional. It needs the `files:write` scope. With
+attachments, `text/mrkdwn` and `text/plain` text is capped at 3000 characters
+because it renders as a section block: keep the caption short and post the
+long answer as its own message. Slack shows other file types only as links, so
+convert diagrams (SVG, PDF) to PNG first.
 
 ### Delete a botched post
 

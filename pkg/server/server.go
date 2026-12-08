@@ -199,6 +199,10 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 			mcp.WithString("blocks",
 				mcp.Description("Raw Slack Block Kit JSON array for rich message formatting (rich_text lists, code blocks, etc.). When provided, this takes precedence over text/content_type for rendering. The text parameter becomes the notification fallback text."),
 			),
+			mcp.WithArray("attachments",
+				mcp.WithStringItems(),
+				mcp.Description("Local png, jpg, jpeg, or gif file paths to upload privately and show as image blocks after the text. Requires the files:write scope. With attachments, text/mrkdwn and text/plain text is limited to 3000 characters."),
+			),
 		), conversationsHandler.ConversationsAddMessageHandler)
 	}
 

@@ -105,8 +105,9 @@ type messageBody struct {
 }
 
 type addMessageParams struct {
-	channel  string
-	threadTs string
+	channel     string
+	threadTs    string
+	attachments []imageAttachment
 	messageBody
 }
 
@@ -254,11 +255,20 @@ func (ch *ConversationsHandler) ConversationsAddMessageHandler(ctx context.Conte
 	if params.threadTs != "" {
 		options = append(options, slack.MsgOptionTS(params.threadTs))
 	}
-	contentOptions, err := ch.messageContentOptions(params.messageBody, false)
-	if err != nil {
-		return nil, err
+	if len(params.attachments) > 0 {
+		fileIDs, err := ch.uploadImages(ctx, params.attachments)
+		if err != nil {
+			ch.logger.Error("Slack image upload failed", zap.Error(err))
+			return nil, err
+		}
+		options = append(options, ch.attachmentMessageOptions(params.messageBody, fileIDs, params.attachments)...)
+	} else {
+		contentOptions, err := ch.messageContentOptions(params.messageBody, false)
+		if err != nil {
+			return nil, err
+		}
+		options = append(options, contentOptions...)
 	}
-	options = append(options, contentOptions...)
 
 	unfurlOpt := os.Getenv("SLACK_MCP_ADD_MESSAGE_UNFURLING")
 	if text.IsUnfurlingEnabled(params.text, unfurlOpt, ch.logger) {
@@ -273,7 +283,7 @@ func (ch *ConversationsHandler) ConversationsAddMessageHandler(ctx context.Conte
 		zap.String("thread_ts", params.threadTs),
 		zap.String("content_type", params.contentType),
 	)
-	respChannel, respTimestamp, err := ch.apiProvider.Slack().PostMessageContext(ctx, params.channel, options...)
+	respChannel, respTimestamp, err := ch.postMessageWithFiles(ctx, params.channel, options)
 	if err != nil {
 		ch.logger.Error("Slack PostMessageContext failed", zap.Error(err))
 		return nil, err
@@ -1911,11 +1921,20 @@ func (ch *ConversationsHandler) parseParamsToolAddMessage(ctx context.Context, r
 		return nil, errors.New("thread_ts must be a valid timestamp in format 1234567890.123456")
 	}
 
-	body, err := ch.parseMessageBody(request)
+	attachments, err := parseImageAttachments(request.GetArguments())
 	if err != nil {
 		return nil, err
 	}
-	return &addMessageParams{channel: channel, threadTs: threadTs, messageBody: body}, nil
+	body, err := ch.parseMessageBody(request, len(attachments) > 0)
+	if err != nil {
+		return nil, err
+	}
+	if len(attachments) > 0 {
+		if err := validateAttachmentText(body); err != nil {
+			return nil, err
+		}
+	}
+	return &addMessageParams{channel: channel, threadTs: threadTs, attachments: attachments, messageBody: body}, nil
 }
 
 func (ch *ConversationsHandler) parseParamsToolEditMessage(ctx context.Context, request mcp.CallToolRequest) (*editMessageParams, error) {
@@ -1930,7 +1949,7 @@ func (ch *ConversationsHandler) parseParamsToolEditMessage(ctx context.Context, 
 		return nil, errors.New("ts is required and must be the message timestamp in format 1234567890.123456")
 	}
 
-	body, err := ch.parseMessageBody(request)
+	body, err := ch.parseMessageBody(request, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1974,7 +1993,9 @@ func (ch *ConversationsHandler) authorizeMessageWrite(ctx context.Context, reque
 	return channel, nil
 }
 
-func (ch *ConversationsHandler) parseMessageBody(request mcp.CallToolRequest) (messageBody, error) {
+// parseMessageBody reads text, content type, and raw blocks. allowEmpty lets a
+// message whose content is only image attachments omit text and blocks.
+func (ch *ConversationsHandler) parseMessageBody(request mcp.CallToolRequest, allowEmpty bool) (messageBody, error) {
 	msgText := request.GetString("text", "")
 	if msgText == "" {
 		// Backward compatibility with "payload" parameter
@@ -2018,10 +2039,9 @@ func (ch *ConversationsHandler) parseMessageBody(request mcp.CallToolRequest) (m
 		}
 	}
 
-	// Require either text or blocks
-	if msgText == "" && blocks == nil {
+	if !allowEmpty && msgText == "" && blocks == nil {
 		ch.logger.Error("Message text and blocks both missing")
-		return messageBody{}, errors.New("either text or blocks must be provided")
+		return messageBody{}, errors.New("either text, blocks, or attachments must be provided")
 	}
 
 	return messageBody{text: msgText, contentType: contentType, blocks: blocks}, nil
