@@ -30,6 +30,11 @@ const defaultUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 const defaultCacheTTL = 24 * time.Hour
 const defaultMinRefreshInterval = 30 * time.Second
 
+// maxRateLimitRetries bounds consecutive HTTP 429 retries for a single page of
+// conversations.list; defaultRetryAfter is used if Slack gives no Retry-After.
+const maxRateLimitRetries = 5
+const defaultRetryAfter = time.Second
+
 var AllChanTypes = []string{"mpim", "im", "public_channel", "private_channel"}
 var PrivateChanType = "private_channel"
 var PubChanType = "public_channel"
@@ -299,6 +304,10 @@ type ApiProvider struct {
 	lastForcedChannelsRefresh time.Time
 	channelsMu                sync.RWMutex // protects lastForcedChannelsRefresh
 	fetchChannelsMu           sync.Mutex   // serializes fetchAndStoreChannels calls
+
+	// sleepFn waits for d or until ctx is done; nil means use the real timer.
+	// Injectable so tests can exercise 429 retries without real delays.
+	sleepFn func(ctx context.Context, d time.Duration) error
 }
 
 func NewMCPSlackClient(authProvider auth.Provider, logger *zap.Logger) (*MCPSlackClient, error) {
@@ -1164,7 +1173,12 @@ func (ap *ApiProvider) fetchAndStoreChannels(ctx context.Context) error {
 	ap.fetchChannelsMu.Lock()
 	defer ap.fetchChannelsMu.Unlock()
 
-	channels := ap.GetChannels(ctx, AllChanTypes)
+	// On any fetch error the existing snapshot and cache file are left untouched.
+	channels, err := ap.refreshChannelsSnapshot(ctx, AllChanTypes)
+	if err != nil {
+		ap.logger.Error("Failed to fetch channels, keeping existing cache", zap.Error(err))
+		return err
+	}
 
 	if len(channels) == 0 {
 		if ap.channelsReady.Load() {
@@ -1231,10 +1245,34 @@ func (ap *ApiProvider) GetSlackConnect(ctx context.Context) ([]slack.User, error
 }
 
 func (ap *ApiProvider) GetChannelsType(ctx context.Context, channelType string) []Channel {
-	return ap.getChannelsMultiType(ctx, []string{channelType})
+	chans, err := ap.getChannelsMultiType(ctx, []string{channelType})
+	if err != nil {
+		ap.logger.Error("Failed to fetch channels", zap.String("channelType", channelType), zap.Error(err))
+		return nil
+	}
+	return chans
 }
 
-func (ap *ApiProvider) getChannelsMultiType(ctx context.Context, channelTypes []string) []Channel {
+// sleep waits for d, returning early with ctx.Err() if ctx is done.
+func (ap *ApiProvider) sleep(ctx context.Context, d time.Duration) error {
+	if ap.sleepFn != nil {
+		return ap.sleepFn(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// getChannelsMultiType paginates conversations.list. HTTP 429 responses are
+// retried (honoring Retry-After) up to maxRateLimitRetries consecutive times per
+// page. If pagination cannot complete, an error is returned together with
+// whatever was collected so far; callers must not treat that as a full list.
+func (ap *ApiProvider) getChannelsMultiType(ctx context.Context, channelTypes []string) ([]Channel, error) {
 	params := &slack.GetConversationsParameters{
 		Types:           channelTypes,
 		Limit:           999,
@@ -1242,31 +1280,53 @@ func (ap *ApiProvider) getChannelsMultiType(ctx context.Context, channelTypes []
 	}
 
 	var (
-		channels []slack.Channel
-		chans    []Channel
-
+		chans   []Channel
 		nextcur string
-		err     error
+		retries int
 	)
 
 	for {
 		if err := ap.rateLimiter.Wait(ctx); err != nil {
 			ap.logger.Error("Rate limiter wait failed", zap.Error(err))
-			return nil
+			return chans, err
 		}
 
-		channels, nextcur, err = ap.client.GetConversationsContext(ctx, params)
+		channels, cur, err := ap.client.GetConversationsContext(ctx, params)
+		if err != nil {
+			var rateLimitErr *slack.RateLimitedError
+			if !errors.As(err, &rateLimitErr) {
+				ap.logger.Error("Failed to fetch channels", zap.Error(err))
+				return chans, err
+			}
+			if retries >= maxRateLimitRetries {
+				ap.logger.Error("Slack rate limit retries exhausted while fetching channels",
+					zap.Int("retries", retries), zap.Error(err))
+				return chans, err
+			}
+			retries++
+			wait := rateLimitErr.RetryAfter
+			if wait <= 0 {
+				wait = defaultRetryAfter
+			}
+			ap.logger.Warn("Slack rate limited while fetching channels, retrying",
+				zap.Duration("retry_after", wait),
+				zap.Int("attempt", retries),
+				zap.Int("max_attempts", maxRateLimitRetries))
+			if serr := ap.sleep(ctx, wait); serr != nil {
+				return chans, serr
+			}
+			continue // retry the same page (params.Cursor unchanged)
+		}
+		retries = 0
+		nextcur = cur
+
 		ap.logger.Debug("Fetched channels",
 			zap.Strings("channelTypes", channelTypes),
 			zap.Int("count", len(channels)),
 		)
-		if err != nil {
-			ap.logger.Error("Failed to fetch channels", zap.Error(err))
-			break
-		}
 
 		for _, channel := range channels {
-			ch := mapChannel(
+			chans = append(chans, mapChannel(
 				channel.ID,
 				channel.Name,
 				channel.NameNormalized,
@@ -1280,8 +1340,7 @@ func (ap *ApiProvider) getChannelsMultiType(ctx context.Context, channelTypes []
 				channel.IsPrivate,
 				channel.IsExtShared,
 				ap.ProvideUsersMap().Users,
-			)
-			chans = append(chans, ch)
+			))
 		}
 
 		if nextcur == "" {
@@ -1290,10 +1349,23 @@ func (ap *ApiProvider) getChannelsMultiType(ctx context.Context, channelTypes []
 
 		params.Cursor = nextcur
 	}
-	return chans
+	return chans, nil
 }
 
+// GetChannels returns channels of the requested types. On a fetch failure the
+// existing snapshot is kept and used to serve the request.
 func (ap *ApiProvider) GetChannels(ctx context.Context, channelTypes []string) []Channel {
+	res, err := ap.refreshChannelsSnapshot(ctx, channelTypes)
+	if err != nil {
+		ap.logger.Error("Failed to refresh channels, serving existing snapshot", zap.Error(err))
+	}
+	return res
+}
+
+// refreshChannelsSnapshot fetches the full channel list and, only if the fetch
+// fully succeeded, replaces channelsSnapshot. On error the snapshot is untouched
+// and the result is filtered from the existing snapshot (if any).
+func (ap *ApiProvider) refreshChannelsSnapshot(ctx context.Context, channelTypes []string) ([]Channel, error) {
 	if len(channelTypes) == 0 {
 		channelTypes = AllChanTypes
 	}
@@ -1302,7 +1374,10 @@ func (ap *ApiProvider) GetChannels(ctx context.Context, channelTypes []string) [
 	// conversations.list API supports multiple types per request, and the edge
 	// API (Enterprise Grid + non-OAuth) returns all types regardless. This
 	// avoids making 4 separate API round-trips (one per type).
-	chans := ap.getChannelsMultiType(ctx, AllChanTypes)
+	chans, err := ap.getChannelsMultiType(ctx, AllChanTypes)
+	if err != nil {
+		return filterChannelsByType(ap.channelsSnapshot.Load(), channelTypes), err
+	}
 
 	// Build new snapshot with all fetched channels
 	newSnapshot := &ChannelsCache{
@@ -1313,12 +1388,21 @@ func (ap *ApiProvider) GetChannels(ctx context.Context, channelTypes []string) [
 		newSnapshot.Channels[ch.ID] = ch
 		newSnapshot.ChannelsInv[ch.Name] = ch.ID
 	}
-	ap.channelsSnapshot.Store(newSnapshot)
+	// An empty result never replaces an existing snapshot.
+	if len(chans) > 0 || ap.channelsSnapshot.Load() == nil {
+		ap.channelsSnapshot.Store(newSnapshot)
+	}
 
-	// Filter by requested channel types
+	return filterChannelsByType(newSnapshot, channelTypes), nil
+}
+
+func filterChannelsByType(snap *ChannelsCache, channelTypes []string) []Channel {
+	if snap == nil {
+		return nil
+	}
 	var res []Channel
 	for _, t := range channelTypes {
-		for _, channel := range newSnapshot.Channels {
+		for _, channel := range snap.Channels {
 			if t == "public_channel" && !channel.IsPrivate && !channel.IsIM && !channel.IsMpIM {
 				res = append(res, channel)
 			}
@@ -1333,7 +1417,6 @@ func (ap *ApiProvider) GetChannels(ctx context.Context, channelTypes []string) [
 			}
 		}
 	}
-
 	return res
 }
 
