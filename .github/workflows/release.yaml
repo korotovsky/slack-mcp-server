@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: ${{ env.GO_VERSION }}
+          # The runner's cached Go can be a patch behind; always build with the
+          # newest patch release so standard-library fixes ship.
+          check-latest: true
 
       - name: Install dependencies
         run: npm install -g @anthropic-ai/dxt
