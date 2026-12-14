@@ -1,6 +1,7 @@
 package text
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/slack-go/slack"
@@ -919,3 +920,34 @@ func TestFilesToTextProcessTextPipeline(t *testing.T) {
 	}
 }
 
+func TestUnitBlocksToTextRichTextQuoteAndPreformatted(t *testing.T) {
+	text := func(s string) slack.RichTextSectionElement {
+		return &slack.RichTextSectionTextElement{Type: slack.RTSEText, Text: s}
+	}
+	blocks := slack.Blocks{
+		BlockSet: []slack.Block{
+			&slack.RichTextBlock{
+				Type: slack.MBTRichText,
+				Elements: []slack.RichTextElement{
+					&slack.RichTextQuote{
+						Type:     slack.RTEQuote,
+						Elements: []slack.RichTextSectionElement{text("quoted line")},
+					},
+					&slack.RichTextPreformatted{
+						Type:     slack.RTEPreformatted,
+						Elements: []slack.RichTextSectionElement{text("go test ./...")},
+						Language: "bash",
+					},
+				},
+			},
+		},
+	}
+
+	got := BlocksToText(blocks)
+
+	for _, want := range []string{"quoted line", "go test ./..."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("BlocksToText() = %q, want it to contain %q", got, want)
+		}
+	}
+}
