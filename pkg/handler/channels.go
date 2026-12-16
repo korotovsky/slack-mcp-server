@@ -111,12 +111,12 @@ func (ch *ChannelsHandler) ChannelsHandler(ctx context.Context, request mcp.Call
 		return nil, err
 	}
 
-	sortType := request.GetString("sort", "popularity")
+	sortType := strings.TrimSpace(strings.ToLower(request.GetString("sort", "")))
 	types := request.GetString("channel_types", provider.PubChanType)
 	cursor := request.GetString("cursor", "")
 	limit := request.GetInt("limit", 0)
 	query := request.GetString("query", "")
-	queryTargets := request.GetString("query_targets", "name")
+	queryTargets := request.GetString("query_targets", "")
 
 	ch.logger.Debug("Request parameters",
 		zap.String("sort", sortType),
@@ -147,6 +147,12 @@ func (ch *ChannelsHandler) ChannelsHandler(ctx context.Context, request mcp.Call
 
 	ch.logger.Debug("Validated channel types", zap.Strings("types", channelTypes))
 
+	sortType, err := resolveChannelsSort(sortType, channelTypes)
+	if err != nil {
+		return nil, err
+	}
+	ch.logger.Debug("Resolved sort", zap.String("sort", sortType))
+
 	if limit == 0 {
 		limit = 100
 		ch.logger.Debug("Limit not provided, using default", zap.Int("limit", limit))
@@ -156,44 +162,12 @@ func (ch *ChannelsHandler) ChannelsHandler(ctx context.Context, request mcp.Call
 		limit = 999
 	}
 
-	var (
-		nextcur     string
-		channelList []Channel
-	)
+	var channelList []Channel
 
 	allChannels := ch.apiProvider.ProvideChannelsMaps().Channels
 	ch.logger.Debug("Total channels available", zap.Int("count", len(allChannels)))
 
-	channels := filterChannelsByTypes(allChannels, channelTypes)
-	ch.logger.Debug("Channels after filtering by type", zap.Int("count", len(channels)))
-
-	if query != "" {
-		validTargets := map[string]bool{"name": true, "topic": true, "purpose": true}
-		targetSet := make(map[string]bool)
-		for _, t := range strings.Split(queryTargets, ",") {
-			t = strings.TrimSpace(strings.ToLower(t))
-			if validTargets[t] {
-				targetSet[t] = true
-			} else if t != "" {
-				ch.logger.Warn("Invalid query target ignored", zap.String("target", t))
-			}
-		}
-		if len(targetSet) == 0 {
-			ch.logger.Debug("No valid query targets provided, using default (name)")
-			targetSet["name"] = true
-		}
-
-		channels = filterChannelsByQuery(channels, query, targetSet)
-		ch.logger.Debug("Channels after keyword filter", zap.Int("count", len(channels)))
-	}
-
-	var chans []provider.Channel
-
-	chans, nextcur = paginateChannels(
-		channels,
-		cursor,
-		limit,
-	)
+	chans, nextcur := listChannels(allChannels, channelTypes, sortType, query, queryTargets, cursor, limit, ch.logger)
 
 	ch.logger.Debug("Pagination results",
 		zap.Int("returned_count", len(chans)),
@@ -208,16 +182,6 @@ func (ch *ChannelsHandler) ChannelsHandler(ctx context.Context, request mcp.Call
 			Purpose:     channel.Purpose,
 			MemberCount: channel.MemberCount,
 		})
-	}
-
-	switch sortType {
-	case "popularity":
-		ch.logger.Debug("Sorting channels by popularity (member count)")
-		sort.Slice(channelList, func(i, j int) bool {
-			return channelList[i].MemberCount > channelList[j].MemberCount
-		})
-	default:
-		ch.logger.Debug("No sorting applied", zap.String("sort_type", sortType))
 	}
 
 	if len(channelList) > 0 && nextcur != "" {
@@ -389,34 +353,149 @@ func filterChannelsByQuery(channels []provider.Channel, query string, targetSet 
 	return result
 }
 
+// listChannels filters channels by type and optional query, sorts the whole
+// result set, and only then returns the requested page.
+func listChannels(
+	all map[string]provider.Channel,
+	channelTypes []string,
+	sortType, query, queryTargets, cursor string,
+	limit int,
+	logger *zap.Logger,
+) ([]provider.Channel, string) {
+	channels := filterChannelsByTypes(all, channelTypes)
+	logger.Debug("Channels after filtering by type", zap.Int("count", len(channels)))
+
+	if query != "" {
+		targetSet := parseQueryTargets(queryTargets, logger)
+		channels = filterChannelsByQuery(channels, query, targetSet)
+		logger.Debug("Channels after keyword filter", zap.Int("count", len(channels)))
+	}
+
+	sortChannels(channels, sortType)
+
+	return paginateChannels(channels, cursor, limit)
+}
+
+const (
+	sortPopularity = "popularity"
+	sortNewest     = "newest"
+)
+
+// defaultQueryTargets is used when a query is given without query_targets.
+// Purpose is included because DMs and group DMs carry participant names there
+// (e.g. "Group DM with Alice, Bob"), which matters once an MPIM is renamed.
+const defaultQueryTargets = "name,purpose"
+
+// resolveChannelsSort validates the requested sort and picks a default when it
+// is empty: "newest" when only DMs / group DMs are requested, "popularity"
+// otherwise.
+func resolveChannelsSort(sortType string, channelTypes []string) (string, error) {
+	switch sortType {
+	case sortPopularity, sortNewest:
+		return sortType, nil
+	case "":
+	default:
+		return "", fmt.Errorf("invalid sort %q: allowed values are '%s' and '%s'", sortType, sortPopularity, sortNewest)
+	}
+
+	if len(channelTypes) == 0 {
+		return sortPopularity, nil
+	}
+	for _, t := range channelTypes {
+		if t != "mpim" && t != "im" {
+			return sortPopularity, nil
+		}
+	}
+	return sortNewest, nil
+}
+
+// parseQueryTargets parses a comma-separated query_targets value. Empty input
+// or input without any valid targets falls back to defaultQueryTargets.
+func parseQueryTargets(queryTargets string, logger *zap.Logger) map[string]bool {
+	validTargets := map[string]bool{"name": true, "topic": true, "purpose": true}
+	parse := func(v string) map[string]bool {
+		set := make(map[string]bool)
+		for _, t := range strings.Split(v, ",") {
+			t = strings.TrimSpace(strings.ToLower(t))
+			if validTargets[t] {
+				set[t] = true
+			} else if t != "" {
+				logger.Warn("Invalid query target ignored", zap.String("target", t))
+			}
+		}
+		return set
+	}
+
+	targetSet := parse(queryTargets)
+	if len(targetSet) == 0 {
+		targetSet = parse(defaultQueryTargets)
+	}
+	return targetSet
+}
+
+// sortChannels sorts channels in place. It must run before pagination so that
+// cursors walk a single global order.
+func sortChannels(channels []provider.Channel, sortType string) {
+	switch sortType {
+	case sortNewest:
+		// Created desc, then ID desc. Slack IDs grow roughly monotonically, so
+		// the tie-break still yields newest-first for caches without Created.
+		sort.SliceStable(channels, func(i, j int) bool {
+			if channels[i].Created != channels[j].Created {
+				return channels[i].Created > channels[j].Created
+			}
+			return channels[i].ID > channels[j].ID
+		})
+	case sortPopularity:
+		sort.SliceStable(channels, func(i, j int) bool {
+			if channels[i].MemberCount != channels[j].MemberCount {
+				return channels[i].MemberCount > channels[j].MemberCount
+			}
+			return channels[i].ID < channels[j].ID
+		})
+	default:
+		sort.SliceStable(channels, func(i, j int) bool {
+			return channels[i].ID < channels[j].ID
+		})
+	}
+}
+
+// paginateChannels returns one page of an already-sorted slice. The cursor is
+// the base64-encoded ID of the last channel on the previous page; an unknown
+// cursor yields an empty page rather than restarting from the beginning.
 func paginateChannels(channels []provider.Channel, cursor string, limit int) ([]provider.Channel, string) {
 	logger := zap.L()
 
-	sort.Slice(channels, func(i, j int) bool {
-		return channels[i].ID < channels[j].ID
-	})
-
 	startIndex := 0
 	if cursor != "" {
-		if decoded, err := base64.StdEncoding.DecodeString(cursor); err == nil {
-			lastID := string(decoded)
-			for i, ch := range channels {
-				if ch.ID > lastID {
-					startIndex = i
-					break
-				}
-			}
-			logger.Debug("Decoded cursor",
-				zap.String("cursor", cursor),
-				zap.String("decoded_id", lastID),
-				zap.Int("start_index", startIndex),
-			)
-		} else {
+		decoded, err := base64.StdEncoding.DecodeString(cursor)
+		if err != nil {
 			logger.Warn("Failed to decode cursor",
 				zap.String("cursor", cursor),
 				zap.Error(err),
 			)
+			return []provider.Channel{}, ""
 		}
+		lastID := string(decoded)
+		startIndex = -1
+		for i, ch := range channels {
+			if ch.ID == lastID {
+				startIndex = i + 1
+				break
+			}
+		}
+		logger.Debug("Decoded cursor",
+			zap.String("cursor", cursor),
+			zap.String("decoded_id", lastID),
+			zap.Int("start_index", startIndex),
+		)
+		if startIndex < 0 {
+			return []provider.Channel{}, ""
+		}
+	}
+
+	if startIndex >= len(channels) {
+		return []provider.Channel{}, ""
 	}
 
 	endIndex := startIndex + limit

@@ -393,7 +393,11 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 
 	if shouldAddTool(ToolChannelsList, enabledTools, "") {
 		s.AddTool(mcp.NewTool(ToolChannelsList,
-			mcp.WithDescription("Get list of channels"),
+			mcp.WithDescription("List workspace channels, DMs ('im') and group DMs ('mpim') from the local cache, returned as CSV. "+
+				"Results are filtered by channel_types and optional query, sorted globally, then paginated. "+
+				"Default sort is 'newest' when channel_types contains only 'im' and/or 'mpim', otherwise 'popularity'. "+
+				"To find a group DM by participant, use channel_types='mpim' with query set to a person's name: by default query matches both name and purpose, and a group DM's purpose lists its participants' real names. "+
+				"When more results exist, the last row's Cursor column is set; pass that exact value as cursor to fetch the next page."),
 			mcp.WithTitleAnnotation("List Channels"),
 			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithString("channel_types",
@@ -401,21 +405,22 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 				mcp.Description("Comma-separated channel types. Allowed values: 'mpim', 'im', 'public_channel', 'private_channel'. Example: 'public_channel,private_channel,im'"),
 			),
 			mcp.WithString("sort",
-				mcp.Description("Type of sorting. Allowed values: 'popularity' - sort by number of members/participants in each channel."),
+				mcp.Enum("popularity", "newest"),
+				mcp.Description("Sort order applied to the full result set before pagination. Allowed values: 'popularity' - by member count, descending; 'newest' - by creation time, newest first. Default: 'newest' if channel_types contains only 'im'/'mpim', otherwise 'popularity'."),
 			),
 			mcp.WithNumber("limit",
 				mcp.DefaultNumber(100),
-				mcp.Description("The maximum number of items to return. Must be an integer between 1 and 1000 (maximum 999)."), // context fix for cursor: https://github.com/korotovsky/slack-mcp-server/issues/7
+				mcp.Description("The maximum number of items to return. Must be an integer between 1 and 999. Default: 100."), // context fix for cursor: https://github.com/korotovsky/slack-mcp-server/issues/7
 			),
 			mcp.WithString("cursor",
-				mcp.Description("Cursor for pagination. Use the value of the last row and column in the response as next_cursor field returned from the previous request."),
+				mcp.Description("Cursor for pagination. Pass the exact Cursor value from the last row of the previous response, keeping the same channel_types, sort, query and query_targets."),
 			),
 			mcp.WithString("query",
-				mcp.Description("Optional keyword to filter channels. Case-insensitive substring match against the fields specified by query_targets. Example: 'marketing' returns channels like #marketing, #marketing-ops."),
+				mcp.Description("Optional keyword to filter channels. Case-insensitive substring match against the fields specified by query_targets. Example: 'marketing' returns channels like #marketing, #marketing-ops; 'alice' with channel_types='mpim' finds group DMs that include Alice."),
 			),
 			mcp.WithString("query_targets",
-				mcp.DefaultString("name"),
-				mcp.Description("Comma-separated list of fields to match the query against. Allowed values: 'name', 'topic', 'purpose'. Example: 'name,topic,purpose' to search all fields. Default is 'name'."),
+				mcp.DefaultString("name,purpose"),
+				mcp.Description("Comma-separated list of fields to match the query against. Allowed values: 'name', 'topic', 'purpose'. Default: 'name,purpose'. Use 'name' to match names only, or 'name,topic,purpose' to search all fields."),
 			),
 		), channelsHandler.ChannelsHandler)
 	}
