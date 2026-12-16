@@ -207,6 +207,7 @@ type Channel struct {
 	IsExtShared bool     `json:"is_ext_shared"`     // Shared with external organizations
 	User        string   `json:"user,omitempty"`    // User ID for IM channels
 	Members     []string `json:"members,omitempty"` // Member IDs for the channel
+	Created     int64    `json:"created,omitempty"` // Unix timestamp of channel creation (0 if unknown, e.g. old caches)
 }
 
 type SlackAPI interface {
@@ -1094,6 +1095,7 @@ func (ap *ApiProvider) refreshChannelsInternal(ctx context.Context, force bool) 
 							c.ID, "", "", c.Topic, c.Purpose,
 							c.User, c.Members, c.MemberCount,
 							c.IsIM, c.IsMpIM, c.IsPrivate, c.IsExtShared,
+							c.Created,
 							usersMap,
 						)
 						newSnapshot.Channels[c.ID] = remappedChannel
@@ -1279,6 +1281,7 @@ func (ap *ApiProvider) getChannelsMultiType(ctx context.Context, channelTypes []
 				channel.IsMpIM,
 				channel.IsPrivate,
 				channel.IsExtShared,
+				int64(channel.Created),
 				ap.ProvideUsersMap().Users,
 			)
 			chans = append(chans, ch)
@@ -1449,6 +1452,7 @@ func mapChannel(
 	members []string,
 	numMembers int,
 	isIM, isMpIM, isPrivate, isExtShared bool,
+	created int64,
 	usersMap map[string]slack.User,
 ) Channel {
 	channelName := name
@@ -1515,6 +1519,7 @@ func mapChannel(
 		IsExtShared: isExtShared,
 		User:        userID,
 		Members:     members,
+		Created:     created,
 	}
 }
 
@@ -1525,6 +1530,7 @@ func MapChannelFromSlack(c slack.Channel, usersMap map[string]slack.User) Channe
 		c.Topic.Value, c.Purpose.Value,
 		c.User, c.Members, c.NumMembers,
 		c.IsIM, c.IsMpIM, c.IsPrivate, c.IsExtShared,
+		int64(c.Created),
 		usersMap,
 	)
 }

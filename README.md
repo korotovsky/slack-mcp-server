@@ -78,12 +78,14 @@ Search messages in a public channel, private channel, or direct message (DM, or 
   - `limit` (number, default: 20): The maximum number of items to return. Must be an integer between 1 and 100.
 
 ### 5. channels_list:
-Get list of channels
+List channels, DMs and group DMs from the cache. Results are filtered, sorted globally, then paginated.
 - **Parameters:**
   - `channel_types` (string, required): Comma-separated channel types. Allowed values: `mpim`, `im`, `public_channel`, `private_channel`. Example: `public_channel,private_channel,im`
-  - `sort` (string, optional): Type of sorting. Allowed values: `popularity` - sort by number of members/participants in each channel.
-  - `limit` (number, default: 100): The maximum number of items to return. Must be an integer between 1 and 1000 (maximum 999).
-  - `cursor` (string, optional): Cursor for pagination. Use the value of the last row and column in the response as next_cursor field returned from the previous request.
+  - `sort` (string, optional): `popularity` (member count, descending) or `newest` (creation time, newest first). Default: `newest` when `channel_types` contains only `im`/`mpim`, otherwise `popularity`.
+  - `limit` (number, default: 100): The maximum number of items to return. Must be an integer between 1 and 999.
+  - `cursor` (string, optional): Cursor for pagination. Pass the exact `Cursor` value from the last row of the previous response.
+  - `query` (string, optional): Case-insensitive substring filter applied to the fields in `query_targets`.
+  - `query_targets` (string, default: `name,purpose`): Comma-separated fields to match `query` against. Allowed values: `name`, `topic`, `purpose`. A group DM's purpose lists its participants' real names, so the default finds group DMs by participant even after they are renamed.
 
 ### 6. reactions_add:
 Add an emoji reaction to a message in a public channel, private channel, or direct message (DM, or IM) conversation.
