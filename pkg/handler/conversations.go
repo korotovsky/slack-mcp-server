@@ -2120,18 +2120,25 @@ func (ch *ConversationsHandler) paramFormatUser(ctx context.Context, raw string)
 }
 
 func (ch *ConversationsHandler) paramFormatChannel(raw string) (string, error) {
+	return formatChannelFilter(ch.apiProvider.ProvideChannelsMaps(), raw)
+}
+
+// formatChannelFilter resolves a channel name or ID to the "<#ID>" form used in
+// the search "in:" filter. Searching by ID avoids depending on the cached name,
+// which is name_normalized and can differ from the name Slack search indexes
+// (e.g. half-width vs full-width katakana).
+func formatChannelFilter(cms *provider.ChannelsCache, raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
-	cms := ch.apiProvider.ProvideChannelsMaps()
 	if strings.HasPrefix(raw, "#") {
 		if id, ok := cms.ChannelsInv[raw]; ok {
-			return cms.Channels[id].Name, nil
+			return fmt.Sprintf("<#%s>", id), nil
 		}
 		return "", fmt.Errorf("channel %q not found", raw)
 	}
 	// Handle both C (standard channels) and G (private groups/channels) prefixes
 	if strings.HasPrefix(raw, "C") || strings.HasPrefix(raw, "G") {
-		if chn, ok := cms.Channels[raw]; ok {
-			return chn.Name, nil
+		if _, ok := cms.Channels[raw]; ok {
+			return fmt.Sprintf("<#%s>", raw), nil
 		}
 		return "", fmt.Errorf("channel %q not found", raw)
 	}
