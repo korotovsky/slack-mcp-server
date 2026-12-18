@@ -563,6 +563,25 @@ func (ch *ConversationsHandler) ConversationsHistoryHandler(ctx context.Context,
 	return marshalMessagesToCSV(messages)
 }
 
+type repliesFetcher func(ctx context.Context, params *slack.GetConversationRepliesParameters) ([]slack.Message, bool, string, error)
+
+// fetchThreadReplies calls conversations.replies. When the given timestamp is a
+// reply rather than the thread's parent, Slack returns only that one message,
+// so the call is repeated with the parent's thread_ts to return the thread.
+func fetchThreadReplies(ctx context.Context, fetch repliesFetcher, params *slack.GetConversationRepliesParameters) ([]slack.Message, bool, string, error) {
+	replies, hasMore, nextCursor, err := fetch(ctx, params)
+	if err != nil || len(replies) != 1 {
+		return replies, hasMore, nextCursor, err
+	}
+	msg := replies[0]
+	if msg.ThreadTimestamp == "" || msg.ThreadTimestamp == msg.Timestamp || msg.ThreadTimestamp == params.Timestamp {
+		return replies, hasMore, nextCursor, nil
+	}
+	parentParams := *params
+	parentParams.Timestamp = msg.ThreadTimestamp
+	return fetch(ctx, &parentParams)
+}
+
 // ConversationsRepliesHandler streams thread replies as CSV
 func (ch *ConversationsHandler) ConversationsRepliesHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	ch.logger.Debug("ConversationsRepliesHandler called", zap.Any("params", request.Params))
@@ -587,7 +606,7 @@ func (ch *ConversationsHandler) ConversationsRepliesHandler(ctx context.Context,
 		Cursor:    params.cursor,
 		Inclusive: false,
 	}
-	replies, hasMore, nextCursor, err := ch.apiProvider.Slack().GetConversationRepliesContext(ctx, &repliesParams)
+	replies, hasMore, nextCursor, err := fetchThreadReplies(ctx, ch.apiProvider.Slack().GetConversationRepliesContext, &repliesParams)
 	if err != nil {
 		ch.logger.Error("GetConversationRepliesContext failed", zap.Error(err))
 		return nil, err

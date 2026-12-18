@@ -17,6 +17,7 @@ import (
 	"github.com/openai/openai-go/option"
 	"github.com/openai/openai-go/packages/param"
 	"github.com/openai/openai-go/responses"
+	"github.com/slack-go/slack"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -652,4 +653,49 @@ func TestUnitIsSlackUserIDPrefix(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUnitFetchThreadReplies_ReplyTimestampReturnsThread(t *testing.T) {
+	parent := slack.Message{Msg: slack.Msg{Timestamp: "100.000", ThreadTimestamp: "100.000"}}
+	r1 := slack.Message{Msg: slack.Msg{Timestamp: "101.000", ThreadTimestamp: "100.000"}}
+	r2 := slack.Message{Msg: slack.Msg{Timestamp: "102.000", ThreadTimestamp: "100.000"}}
+	thread := []slack.Message{parent, r1, r2}
+
+	var calls []string
+	fetch := func(ctx context.Context, p *slack.GetConversationRepliesParameters) ([]slack.Message, bool, string, error) {
+		calls = append(calls, p.Timestamp)
+		if p.Timestamp == "100.000" {
+			return thread, false, "", nil
+		}
+		// Slack returns only the reply itself when given a reply's ts.
+		for _, m := range thread {
+			if m.Timestamp == p.Timestamp {
+				return []slack.Message{m}, false, "", nil
+			}
+		}
+		return nil, false, "", nil
+	}
+
+	got, _, _, err := fetchThreadReplies(context.Background(), fetch, &slack.GetConversationRepliesParameters{ChannelID: "C1", Timestamp: "102.000"})
+	require.NoError(t, err)
+	assert.Len(t, got, 3)
+	assert.Equal(t, []string{"102.000", "100.000"}, calls)
+
+	calls = nil
+	got, _, _, err = fetchThreadReplies(context.Background(), fetch, &slack.GetConversationRepliesParameters{ChannelID: "C1", Timestamp: "100.000"})
+	require.NoError(t, err)
+	assert.Len(t, got, 3)
+	assert.Equal(t, []string{"100.000"}, calls)
+}
+
+func TestUnitFetchThreadReplies_SingleMessageNotInThread(t *testing.T) {
+	calls := 0
+	fetch := func(ctx context.Context, p *slack.GetConversationRepliesParameters) ([]slack.Message, bool, string, error) {
+		calls++
+		return []slack.Message{{Msg: slack.Msg{Timestamp: "200.000"}}}, false, "", nil
+	}
+	got, _, _, err := fetchThreadReplies(context.Background(), fetch, &slack.GetConversationRepliesParameters{ChannelID: "C1", Timestamp: "200.000"})
+	require.NoError(t, err)
+	assert.Len(t, got, 1)
+	assert.Equal(t, 1, calls)
 }
