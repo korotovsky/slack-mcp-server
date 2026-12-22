@@ -72,11 +72,10 @@ func postedBlocks(t *testing.T, args map[string]any) string {
 	logger := zaptest.NewLogger(t)
 	apiProvider := provider.New("stdio", logger)
 	apiProvider.SkipCache()
+	handler := &ConversationsHandler{apiProvider: apiProvider, logger: logger}
 	args["channel_id"] = "C1"
-	_, err := NewConversationsHandler(apiProvider, logger).ConversationsAddMessageHandler(
-		context.Background(),
-		mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: args}},
-	)
+	request := mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: args}}
+	_, err := handler.ConversationsAddMessageHandler(context.Background(), request)
 	require.NoError(t, err)
 	return blocks
 }
