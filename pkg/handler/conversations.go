@@ -243,7 +243,7 @@ func (ch *ConversationsHandler) ConversationsAddMessageHandler(ctx context.Conte
 				options = append(options, slack.MsgOptionDisableMarkdown())
 				options = append(options, slack.MsgOptionText(params.text, false))
 			} else {
-				options = append(options, slack.MsgOptionBlocks(blocks...))
+				options = append(options, slack.MsgOptionBlocks(expandSections(blocks)...))
 			}
 		default:
 			return nil, errors.New("content_type must be either 'text/plain' or 'text/markdown'")
@@ -2448,6 +2448,19 @@ func buildQuery(freeText []string, filters map[string][]string) string {
 		}
 	}
 	return strings.Join(out, " ")
+}
+
+// expandSections sets expand on the section blocks the Markdown converter makes
+// from paragraphs; without it Slack collapses long section text behind "Show
+// more". Do not pass it the caller's raw blocks: SectionBlock.Expand cannot tell
+// an explicit "expand": false from an omitted one, so this would override it.
+func expandSections(blocks []slack.Block) []slack.Block {
+	for _, block := range blocks {
+		if section, ok := block.(*slack.SectionBlock); ok {
+			section.Expand = true
+		}
+	}
+	return blocks
 }
 
 func hasImageBlocks(blocks slack.Blocks) bool {
