@@ -2451,9 +2451,9 @@ func buildQuery(freeText []string, filters map[string][]string) string {
 }
 
 // expandSections sets expand on the section blocks the Markdown converter makes
-// from paragraphs, because Slack collapses long section text behind "Show more"
-// without it. Blocks supplied by the caller are left alone: SectionBlock.Expand
-// cannot tell an explicit "expand": false from an omitted one.
+// from paragraphs; without it Slack collapses long section text behind "Show
+// more". Do not pass it the caller's raw blocks: SectionBlock.Expand cannot tell
+// an explicit "expand": false from an omitted one, so this would override it.
 func expandSections(blocks []slack.Block) []slack.Block {
 	for _, block := range blocks {
 		if section, ok := block.(*slack.SectionBlock); ok {
