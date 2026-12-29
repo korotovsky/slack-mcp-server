@@ -59,7 +59,12 @@ type Message struct {
 	FileCount     int    `json:"fileCount,omitempty"`
 	AttachmentIDs string `json:"attachmentIDs,omitempty"`
 	HasMedia      bool   `json:"hasMedia,omitempty"`
-	Cursor        string `json:"cursor"`
+	// FilesKnown reports whether FileCount, AttachmentIDs and a false HasMedia
+	// are backed by the message's attachment data. Slack's search API does not
+	// return message files, so search rows set it to false, which tells an
+	// unknown attachment state apart from a known absence of files.
+	FilesKnown bool   `json:"filesKnown"`
+	Cursor     string `json:"cursor"`
 }
 
 type User struct {
@@ -1555,60 +1560,11 @@ func (ch *ConversationsHandler) convertMessagesFromHistory(ctx context.Context, 
 			warn = true
 		}
 
-		timestamp, err := text.TimestampToIsoRFC3339(msg.Timestamp)
-		if err != nil {
-			ch.logger.Error("Failed to convert timestamp to RFC3339", zap.Error(err))
+		message, ok := convertHistoryMessage(msg, channel, userName, realName, ch.logger)
+		if !ok {
 			continue
 		}
-
-		msgText := msg.Text
-		if msgText == "" {
-			msgText = text.BlocksToText(msg.Blocks)
-		}
-		if msgText == "" {
-			msgText = text.FilesToText(msg.Files)
-		}
-		msgText += text.AttachmentsTo2CSV(msgText, msg.Attachments)
-
-		var reactionParts []string
-		for _, r := range msg.Reactions {
-			reactionParts = append(reactionParts, fmt.Sprintf("%s:%d", r.Name, r.Count))
-		}
-		reactionsString := strings.Join(reactionParts, "|")
-
-		botName := ""
-		if msg.BotProfile != nil && msg.BotProfile.Name != "" {
-			botName = msg.BotProfile.Name
-		}
-
-		fileCount := len(msg.Files)
-		hasMedia := fileCount > 0 || hasImageBlocks(msg.Blocks)
-
-		var attachmentIDs []string
-		for _, f := range msg.Files {
-			if f.Name != "" {
-				attachmentIDs = append(attachmentIDs, fmt.Sprintf("%s (%s)", f.ID, f.Name))
-			} else {
-				attachmentIDs = append(attachmentIDs, f.ID)
-			}
-		}
-		attachmentIDsStr := strings.Join(attachmentIDs, ", ")
-
-		messages = append(messages, Message{
-			MsgID:         msg.Timestamp,
-			UserID:        msg.User,
-			UserName:      userName,
-			RealName:      realName,
-			Text:          text.ProcessText(msgText),
-			Channel:       channel,
-			ThreadTs:      msg.ThreadTimestamp,
-			Time:          timestamp,
-			Reactions:     reactionsString,
-			BotName:       botName,
-			FileCount:     fileCount,
-			AttachmentIDs: attachmentIDsStr,
-			HasMedia:      hasMedia,
-		})
+		messages = append(messages, message)
 	}
 
 	if ready, err := ch.apiProvider.IsReady(); !ready {
@@ -1620,6 +1576,67 @@ func (ch *ConversationsHandler) convertMessagesFromHistory(ctx context.Context, 
 		}
 	}
 	return messages
+}
+
+// convertHistoryMessage maps a single conversations.history / conversations.replies
+// message onto a Message row. ok is false when the timestamp cannot be converted.
+// These APIs return the message's files, so the attachment fields are authoritative
+// and FilesKnown is always true.
+func convertHistoryMessage(msg slack.Message, channel, userName, realName string, logger *zap.Logger) (Message, bool) {
+	timestamp, err := text.TimestampToIsoRFC3339(msg.Timestamp)
+	if err != nil {
+		logger.Error("Failed to convert timestamp to RFC3339", zap.Error(err))
+		return Message{}, false
+	}
+
+	msgText := msg.Text
+	if msgText == "" {
+		msgText = text.BlocksToText(msg.Blocks)
+	}
+	if msgText == "" {
+		msgText = text.FilesToText(msg.Files)
+	}
+	msgText += text.AttachmentsTo2CSV(msgText, msg.Attachments)
+
+	var reactionParts []string
+	for _, r := range msg.Reactions {
+		reactionParts = append(reactionParts, fmt.Sprintf("%s:%d", r.Name, r.Count))
+	}
+	reactionsString := strings.Join(reactionParts, "|")
+
+	botName := ""
+	if msg.BotProfile != nil && msg.BotProfile.Name != "" {
+		botName = msg.BotProfile.Name
+	}
+
+	fileCount := len(msg.Files)
+	hasMedia := fileCount > 0 || hasImageBlocks(msg.Blocks)
+
+	var attachmentIDs []string
+	for _, f := range msg.Files {
+		if f.Name != "" {
+			attachmentIDs = append(attachmentIDs, fmt.Sprintf("%s (%s)", f.ID, f.Name))
+		} else {
+			attachmentIDs = append(attachmentIDs, f.ID)
+		}
+	}
+
+	return Message{
+		MsgID:         msg.Timestamp,
+		UserID:        msg.User,
+		UserName:      userName,
+		RealName:      realName,
+		Text:          text.ProcessText(msgText),
+		Channel:       channel,
+		ThreadTs:      msg.ThreadTimestamp,
+		Time:          timestamp,
+		Reactions:     reactionsString,
+		BotName:       botName,
+		FileCount:     fileCount,
+		AttachmentIDs: strings.Join(attachmentIDs, ", "),
+		HasMedia:      hasMedia,
+		FilesKnown:    true,
+	}, true
 }
 
 func (ch *ConversationsHandler) convertMessagesFromSearch(ctx context.Context, slackMessages []slack.SearchMessage) []Message {
@@ -1638,35 +1655,11 @@ func (ch *ConversationsHandler) convertMessagesFromSearch(ctx context.Context, s
 			warn = true
 		}
 
-		threadTs, _ := extractThreadTS(msg.Permalink)
-
-		timestamp, err := text.TimestampToIsoRFC3339(msg.Timestamp)
-		if err != nil {
-			ch.logger.Error("Failed to convert timestamp to RFC3339", zap.Error(err))
+		message, ok := convertSearchMessage(msg, userName, realName, ch.logger)
+		if !ok {
 			continue
 		}
-
-		msgText := msg.Text
-		if msgText == "" {
-			msgText = text.BlocksToText(msg.Blocks)
-		}
-		msgText += text.AttachmentsTo2CSV(msgText, msg.Attachments)
-
-		hasMedia := hasImageBlocks(msg.Blocks)
-
-		messages = append(messages, Message{
-			MsgID:     msg.Timestamp,
-			UserID:    msg.User,
-			UserName:  userName,
-			RealName:  realName,
-			Text:      text.ProcessText(msgText),
-			Channel:   fmt.Sprintf("%s (#%s)", msg.Channel.ID, msg.Channel.Name),
-			ThreadTs:  threadTs,
-			Time:      timestamp,
-			Permalink: msg.Permalink,
-			Reactions: "",
-			HasMedia:  hasMedia,
-		})
+		messages = append(messages, message)
 	}
 
 	if ready, err := ch.apiProvider.IsReady(); !ready {
@@ -1678,6 +1671,44 @@ func (ch *ConversationsHandler) convertMessagesFromSearch(ctx context.Context, s
 		}
 	}
 	return messages
+}
+
+// convertSearchMessage maps a single search.messages match onto a Message row.
+// ok is false when the timestamp cannot be converted.
+// The search API does not return message files (the pinned slack-go
+// slack.SearchMessage has no Files field), so FileCount and AttachmentIDs
+// cannot be filled in here: FilesKnown stays false so callers can tell an
+// unknown attachment state apart from a message that genuinely has no files.
+// HasMedia is still reported when the payload carries an image block.
+func convertSearchMessage(msg slack.SearchMessage, userName, realName string, logger *zap.Logger) (Message, bool) {
+	threadTs, _ := extractThreadTS(msg.Permalink)
+
+	timestamp, err := text.TimestampToIsoRFC3339(msg.Timestamp)
+	if err != nil {
+		logger.Error("Failed to convert timestamp to RFC3339", zap.Error(err))
+		return Message{}, false
+	}
+
+	msgText := msg.Text
+	if msgText == "" {
+		msgText = text.BlocksToText(msg.Blocks)
+	}
+	msgText += text.AttachmentsTo2CSV(msgText, msg.Attachments)
+
+	return Message{
+		MsgID:      msg.Timestamp,
+		UserID:     msg.User,
+		UserName:   userName,
+		RealName:   realName,
+		Text:       text.ProcessText(msgText),
+		Channel:    fmt.Sprintf("%s (#%s)", msg.Channel.ID, msg.Channel.Name),
+		ThreadTs:   threadTs,
+		Time:       timestamp,
+		Permalink:  msg.Permalink,
+		Reactions:  "",
+		HasMedia:   hasImageBlocks(msg.Blocks),
+		FilesKnown: false,
+	}, true
 }
 
 func (ch *ConversationsHandler) parseParamsToolConversations(ctx context.Context, request mcp.CallToolRequest) (*conversationParams, error) {
