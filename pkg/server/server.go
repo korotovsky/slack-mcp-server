@@ -94,23 +94,33 @@ func ValidateEnabledTools(tools []string) error {
 	return nil
 }
 
+// writeTools are the tools that mutate Slack state (join/leave channels, manage
+// user groups, update saved items). Unlike read-only tools they are never
+// registered when SLACK_MCP_ENABLED_TOOLS is empty: they require either an
+// explicit entry in SLACK_MCP_ENABLED_TOOLS or, for tools that support it,
+// their dedicated environment variable (e.g. SLACK_MCP_MARK_TOOL).
+var writeTools = []string{
+	ToolConversationsMark,
+	ToolConversationsLeave,
+	ToolConversationsJoin,
+	ToolUsergroupsMe,
+	ToolUsergroupsCreate,
+	ToolUsergroupsUpdate,
+	ToolUsergroupsUsersUpdate,
+	ToolSavedUpdate,
+	ToolSavedClearCompleted,
+}
+
 func shouldAddTool(name string, enabledTools []string, envVarName string) bool {
-	if envVarName == "" {
-		if len(enabledTools) == 0 {
-			return true
-		}
+	if len(enabledTools) > 0 {
 		return slices.Contains(enabledTools, name)
 	}
 
-	if len(enabledTools) > 0 && slices.Contains(enabledTools, name) {
-		return true
-	}
-
-	if len(enabledTools) == 0 {
+	if envVarName != "" {
 		return os.Getenv(envVarName) != ""
 	}
 
-	return false
+	return !slices.Contains(writeTools, name)
 }
 
 func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledTools []string) *MCPServer {
@@ -349,8 +359,9 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 		), conversationsHandler.ConversationsUnreadsHandler)
 	}
 
-	// Register mark tool - marks a channel as read
-	if shouldAddTool(ToolConversationsMark, enabledTools, "") {
+	// Register mark tool - marks a channel as read. Gated like the other write
+	// tools: needs SLACK_MCP_MARK_TOOL or an explicit SLACK_MCP_ENABLED_TOOLS entry.
+	if shouldAddTool(ToolConversationsMark, enabledTools, "SLACK_MCP_MARK_TOOL") {
 		s.AddTool(mcp.NewTool(ToolConversationsMark,
 			mcp.WithDescription("Mark a channel or DM as read. If no timestamp is provided, marks all messages as read."),
 			mcp.WithTitleAnnotation("Mark as Read"),

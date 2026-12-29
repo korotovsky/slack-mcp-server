@@ -78,6 +78,48 @@ func TestShouldAddTool_ReadOnly_ExplicitEnabledTools(t *testing.T) {
 	}
 }
 
+func TestUnitShouldAddTool_WriteToolsDisabledByDefault(t *testing.T) {
+	// Write tools without a dedicated env var must not be registered when
+	// SLACK_MCP_ENABLED_TOOLS is empty (read-only mode is the default).
+	writeToolNames := []string{
+		ToolConversationsMark,
+		ToolConversationsLeave,
+		ToolConversationsJoin,
+		ToolUsergroupsMe,
+		ToolUsergroupsCreate,
+		ToolUsergroupsUpdate,
+		ToolUsergroupsUsersUpdate,
+		ToolSavedUpdate,
+		ToolSavedClearCompleted,
+	}
+
+	for _, tool := range writeToolNames {
+		assert.False(t, shouldAddTool(tool, nil, ""),
+			"%s is a write tool and must NOT be registered by default", tool)
+	}
+
+	t.Run("write tool registered when explicitly listed", func(t *testing.T) {
+		for _, tool := range writeToolNames {
+			assert.True(t, shouldAddTool(tool, []string{tool}, ""),
+				"%s should be registered when explicitly enabled", tool)
+		}
+	})
+
+	t.Run("mark tool registered via its own env var", func(t *testing.T) {
+		cleanup := setEnv("SLACK_MCP_MARK_TOOL", "true")
+		defer cleanup()
+
+		assert.True(t, shouldAddTool(ToolConversationsMark, nil, "SLACK_MCP_MARK_TOOL"))
+	})
+
+	t.Run("mark tool not registered without env var or explicit listing", func(t *testing.T) {
+		cleanup := setEnv("SLACK_MCP_MARK_TOOL", "")
+		defer cleanup()
+
+		assert.False(t, shouldAddTool(ToolConversationsMark, nil, "SLACK_MCP_MARK_TOOL"))
+	})
+}
+
 func TestShouldAddTool_SingleToolEnabled(t *testing.T) {
 	enabledTools := []string{ToolChannelsList}
 
@@ -122,6 +164,16 @@ func TestValidToolNames(t *testing.T) {
 
 		for _, tool := range ValidToolNames {
 			assert.True(t, expectedTools[tool], "unexpected tool in ValidToolNames: %s", tool)
+		}
+	})
+
+	t.Run("every write tool is a valid tool name", func(t *testing.T) {
+		valid := make(map[string]bool, len(ValidToolNames))
+		for _, name := range ValidToolNames {
+			valid[name] = true
+		}
+		for _, name := range writeTools {
+			assert.True(t, valid[name], "write tool %s is missing from ValidToolNames", name)
 		}
 	})
 
