@@ -17,11 +17,13 @@ import (
 )
 
 type Channel struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Topic       string `json:"topic"`
-	Purpose     string `json:"purpose"`
-	MemberCount int    `json:"memberCount"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Topic   string `json:"topic"`
+	Purpose string `json:"purpose"`
+	// MemberCount is a pointer so that an unknown count can be left out of the
+	// CSV output instead of being reported as a real 0.
+	MemberCount *int   `json:"memberCount"`
 	Cursor      string `json:"cursor"`
 }
 
@@ -84,7 +86,7 @@ func (ch *ChannelsHandler) ChannelsResource(ctx context.Context, request mcp.Rea
 			Name:        channel.Name,
 			Topic:       channel.Topic,
 			Purpose:     channel.Purpose,
-			MemberCount: channel.MemberCount,
+			MemberCount: memberCountPtr(channel.MemberCount),
 		})
 	}
 
@@ -206,7 +208,7 @@ func (ch *ChannelsHandler) ChannelsHandler(ctx context.Context, request mcp.Call
 			Name:        channel.Name,
 			Topic:       channel.Topic,
 			Purpose:     channel.Purpose,
-			MemberCount: channel.MemberCount,
+			MemberCount: memberCountPtr(channel.MemberCount),
 		})
 	}
 
@@ -214,7 +216,7 @@ func (ch *ChannelsHandler) ChannelsHandler(ctx context.Context, request mcp.Call
 	case "popularity":
 		ch.logger.Debug("Sorting channels by popularity (member count)")
 		sort.Slice(channelList, func(i, j int) bool {
-			return channelList[i].MemberCount > channelList[j].MemberCount
+			return memberCountValue(channelList[i].MemberCount) > memberCountValue(channelList[j].MemberCount)
 		})
 	default:
 		ch.logger.Debug("No sorting applied", zap.String("sort_type", sortType))
@@ -307,16 +309,9 @@ func (ch *ChannelsHandler) ChannelsMeHandler(ctx context.Context, request mcp.Ca
 	if end > len(allChannels) {
 		end = len(allChannels)
 	}
-	var channelList []Channel
-	for _, channel := range allChannels[:end] {
-		channelList = append(channelList, Channel{
-			ID:          channel.ID,
-			Name:        channel.Name,
-			Topic:       channel.Topic,
-			Purpose:     channel.Purpose,
-			MemberCount: channel.MemberCount,
-		})
-	}
+	// users.conversations omits num_members, so take the count from the
+	// channels cache that channels_list already reads.
+	channelList := memberChannels(allChannels[:end], ch.apiProvider.ProvideChannelsMaps().Channels)
 
 	if len(channelList) > 0 && slackNextCursor != "" {
 		channelList[len(channelList)-1].Cursor = slackNextCursor
@@ -328,6 +323,40 @@ func (ch *ChannelsHandler) ChannelsMeHandler(ctx context.Context, request mcp.Ca
 	}
 
 	return mcp.NewToolResultText(string(csvBytes)), nil
+}
+
+// memberChannels builds the channels_me rows for the given channels, resolving
+// MemberCount from the channels cache. users.conversations omits num_members,
+// so channels that are not in the cache keep a nil count, which is rendered as
+// an empty CSV cell rather than a misleading 0.
+func memberChannels(channels []provider.Channel, cache map[string]provider.Channel) []Channel {
+	rows := make([]Channel, 0, len(channels))
+	for _, channel := range channels {
+		row := Channel{
+			ID:      channel.ID,
+			Name:    channel.Name,
+			Topic:   channel.Topic,
+			Purpose: channel.Purpose,
+		}
+		if cached, ok := cache[channel.ID]; ok {
+			row.MemberCount = memberCountPtr(cached.MemberCount)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func memberCountPtr(count int) *int {
+	return &count
+}
+
+// memberCountValue returns the count, treating an unknown count as 0 so that
+// channels without a known count sort after channels with members.
+func memberCountValue(count *int) int {
+	if count == nil {
+		return 0
+	}
+	return *count
 }
 
 func filterChannelsByTypes(channels map[string]provider.Channel, types []string) []provider.Channel {
