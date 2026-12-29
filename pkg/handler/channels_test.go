@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gocarina/gocsv"
 	"github.com/google/uuid"
+	"github.com/korotovsky/slack-mcp-server/pkg/provider"
 	"github.com/korotovsky/slack-mcp-server/pkg/test/util"
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -209,4 +211,46 @@ func TestIntegrationPrivateChannelsList(t *testing.T) {
 	}
 
 	runChannelTest(t, env, "private_channel", expectedChannels)
+}
+
+// TestUnitMemberChannelsMemberCount verifies that channels_me takes the member
+// count from the channels cache, because users.conversations omits num_members.
+func TestUnitMemberChannelsMemberCount(t *testing.T) {
+	cache := map[string]provider.Channel{
+		"C012AB3CD": {ID: "C012AB3CD", Name: "#general", MemberCount: 13},
+		"CEMPTY":    {ID: "CEMPTY", Name: "#zero", MemberCount: 0},
+	}
+
+	rows := memberChannels([]provider.Channel{
+		{ID: "C012AB3CD", Name: "#general"},
+		{ID: "CEMPTY", Name: "#zero"},
+		{ID: "CMISSING", Name: "#not-cached"},
+	}, cache)
+
+	require.Len(t, rows, 3)
+	require.NotNil(t, rows[0].MemberCount)
+	assert.Equal(t, 13, *rows[0].MemberCount)
+	require.NotNil(t, rows[1].MemberCount)
+	assert.Equal(t, 0, *rows[1].MemberCount, "a cached zero is a known count")
+	assert.Nil(t, rows[2].MemberCount, "channels missing from the cache have an unknown count")
+}
+
+// TestUnitMemberChannelsCSV verifies that a known count is written as a number
+// and an unknown count as an empty cell, not as a misleading 0.
+func TestUnitMemberChannelsCSV(t *testing.T) {
+	rows := memberChannels([]provider.Channel{
+		{ID: "C012AB3CD", Name: "#general"},
+		{ID: "CMISSING", Name: "#not-cached"},
+	}, map[string]provider.Channel{
+		"C012AB3CD": {ID: "C012AB3CD", Name: "#general", MemberCount: 13},
+	})
+
+	out, err := gocsv.MarshalString(&rows)
+	require.NoError(t, err)
+
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Len(t, lines, 3)
+	assert.Equal(t, "ID,Name,Topic,Purpose,MemberCount,Cursor", lines[0])
+	assert.Equal(t, "C012AB3CD,#general,,,13,", lines[1])
+	assert.Equal(t, "CMISSING,#not-cached,,,,", lines[2], "unknown counts must render as an empty cell")
 }
