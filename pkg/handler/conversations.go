@@ -1951,13 +1951,17 @@ func (ch *ConversationsHandler) parseParamsToolUnreads(request mcp.CallToolReque
 
 func (ch *ConversationsHandler) parseParamsToolMark(request mcp.CallToolRequest) (*markParams, error) {
 	toolConfig := os.Getenv("SLACK_MCP_MARK_TOOL")
+	enabledTools := os.Getenv("SLACK_MCP_ENABLED_TOOLS")
 	if toolConfig == "" {
-		ch.logger.Error("Mark tool disabled by default")
-		return nil, errors.New(
-			"by default, the conversations_mark tool is disabled to prevent accidental marking of messages as read. " +
-				"To enable it, set the SLACK_MCP_MARK_TOOL environment variable to true or 1, " +
-				"e.g. 'SLACK_MCP_MARK_TOOL=true'",
-		)
+		if !strings.Contains(enabledTools, "conversations_mark") {
+			ch.logger.Error("Mark tool disabled by default")
+			return nil, errors.New(
+				"by default, the conversations_mark tool is disabled to prevent accidental marking of messages as read. " +
+					"To enable it, set the SLACK_MCP_MARK_TOOL environment variable to true or 1, " +
+					"e.g. 'SLACK_MCP_MARK_TOOL=true', or list it in SLACK_MCP_ENABLED_TOOLS",
+			)
+		}
+		toolConfig = "true"
 	}
 	if toolConfig != "1" && toolConfig != "true" && toolConfig != "yes" {
 		ch.logger.Error("Mark tool disabled by config", zap.String("config", toolConfig))
