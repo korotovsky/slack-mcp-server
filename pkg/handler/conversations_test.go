@@ -13,12 +13,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/korotovsky/slack-mcp-server/pkg/test/util"
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/option"
 	"github.com/openai/openai-go/packages/param"
 	"github.com/openai/openai-go/responses"
+	"github.com/slack-go/slack"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 )
 
 func TestIntegrationConversations(t *testing.T) {
@@ -652,4 +655,155 @@ func TestUnitIsSlackUserIDPrefix(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Issue #378: Slack's search API does not return message files, so a search row
+// must not look identical to a row that is known to have no attachments.
+func TestUnitConvertSearchMessageFileMetadata(t *testing.T) {
+	const ts = "1762771200.000100"
+	logger := zap.NewNop()
+
+	searchMsg := slack.SearchMessage{
+		Type:      "message",
+		Channel:   slack.CtxChannel{ID: "C1", Name: "general"},
+		Timestamp: ts,
+		Text:      "here is the screenshot",
+		Permalink: "https://example.slack.com/archives/C1/p1762771200000100",
+	}
+
+	t.Run("uploaded image without image block reports unknown metadata", func(t *testing.T) {
+		row, ok := convertSearchMessage(searchMsg, "alice", "Alice", logger)
+		require.True(t, ok)
+
+		assert.Equal(t, 0, row.FileCount)
+		assert.Empty(t, row.AttachmentIDs)
+		assert.False(t, row.HasMedia)
+		assert.False(t, row.FilesKnown, "search rows cannot claim a known absence of attachments")
+	})
+
+	t.Run("image block is still reported", func(t *testing.T) {
+		msg := searchMsg
+		msg.Blocks = slack.Blocks{BlockSet: []slack.Block{
+			slack.NewImageBlock("https://files.slack.com/files-pri/T1-FTEST/image.png", "image.png", "", nil),
+		}}
+
+		row, ok := convertSearchMessage(msg, "alice", "Alice", logger)
+		require.True(t, ok)
+
+		assert.True(t, row.HasMedia)
+		assert.False(t, row.FilesKnown)
+	})
+
+	t.Run("invalid timestamp is skipped", func(t *testing.T) {
+		msg := searchMsg
+		msg.Timestamp = "not-a-ts"
+
+		_, ok := convertSearchMessage(msg, "alice", "Alice", logger)
+		assert.False(t, ok)
+	})
+
+	t.Run("csv exposes the filesKnown column", func(t *testing.T) {
+		row, ok := convertSearchMessage(searchMsg, "alice", "Alice", logger)
+		require.True(t, ok)
+
+		output, err := marshalMessagesToCSV([]Message{row})
+		require.NoError(t, err)
+		require.NotEmpty(t, output.Content)
+
+		textContent, ok := output.Content[0].(mcp.TextContent)
+		require.True(t, ok)
+		require.Contains(t, textContent.Text, "FilesKnown")
+
+		records, err := csv.NewReader(strings.NewReader(textContent.Text)).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, records, 2)
+
+		filesKnownCol := -1
+		for i, name := range records[0] {
+			if name == "FilesKnown" {
+				filesKnownCol = i
+			}
+		}
+		require.NotEqual(t, -1, filesKnownCol, "FilesKnown column must be part of the message CSV")
+		assert.Equal(t, "false", records[1][filesKnownCol])
+	})
+}
+
+// Issue #378 contrast test: the same message is reported by the search converter
+// and by the history/replies converter, and only the latter can see the file.
+func TestUnitSearchAndHistoryConvertersDisagreeOnFiles(t *testing.T) {
+	const ts = "1762771200.000100"
+	const text = "here is the screenshot"
+	logger := zap.NewNop()
+
+	searchMsg := slack.SearchMessage{
+		Type:      "message",
+		Channel:   slack.CtxChannel{ID: "C1", Name: "general"},
+		Timestamp: ts,
+		Text:      text,
+		Permalink: "https://example.slack.com/archives/C1/p1762771200000100",
+	}
+	historyMsg := slack.Message{Msg: slack.Msg{
+		Timestamp: ts,
+		Text:      text,
+		Files:     []slack.File{{ID: "FTEST", Name: "image.png"}},
+	}}
+
+	searchRow, ok := convertSearchMessage(searchMsg, "alice", "Alice", logger)
+	require.True(t, ok)
+	historyRow, ok := convertHistoryMessage(historyMsg, "C1", "alice", "Alice", logger)
+	require.True(t, ok)
+
+	require.Equal(t, searchRow.MsgID, historyRow.MsgID, "both rows describe the same message")
+	require.Equal(t, searchRow.Text, historyRow.Text)
+
+	// Search: the upload is invisible, and that is now explicit.
+	assert.Equal(t, 0, searchRow.FileCount)
+	assert.Empty(t, searchRow.AttachmentIDs)
+	assert.False(t, searchRow.HasMedia)
+	assert.False(t, searchRow.FilesKnown)
+
+	// Replies: the upload is visible, and the metadata is authoritative.
+	assert.Equal(t, 1, historyRow.FileCount)
+	assert.Equal(t, "FTEST (image.png)", historyRow.AttachmentIDs)
+	assert.True(t, historyRow.HasMedia)
+	assert.True(t, historyRow.FilesKnown)
+
+	// The two rows are distinguishable by FilesKnown alone.
+	assert.NotEqual(t, searchRow.FilesKnown, historyRow.FilesKnown)
+}
+
+func TestUnitConvertHistoryMessageKnownAbsenceOfFiles(t *testing.T) {
+	const ts = "1762771200.000100"
+	logger := zap.NewNop()
+
+	row, ok := convertHistoryMessage(slack.Message{Msg: slack.Msg{
+		Timestamp: ts,
+		Text:      "no attachments here",
+	}}, "C1", "alice", "Alice", logger)
+	require.True(t, ok)
+
+	assert.Equal(t, 0, row.FileCount)
+	assert.Empty(t, row.AttachmentIDs)
+	assert.False(t, row.HasMedia)
+	assert.True(t, row.FilesKnown, "history rows know there are no files")
+
+	_, ok = convertHistoryMessage(slack.Message{Msg: slack.Msg{Timestamp: "not-a-ts"}}, "C1", "alice", "Alice", logger)
+	assert.False(t, ok)
+}
+
+func TestUnitConvertHistoryMessageImageBlockWithoutFiles(t *testing.T) {
+	logger := zap.NewNop()
+
+	row, ok := convertHistoryMessage(slack.Message{Msg: slack.Msg{
+		Timestamp: "1762771200.000100",
+		Blocks: slack.Blocks{BlockSet: []slack.Block{
+			slack.NewImageBlock("https://files.slack.com/files-pri/T1-FTEST/image.png", "image.png", "", nil),
+		}},
+	}}, "C1", "alice", "Alice", logger)
+	require.True(t, ok)
+
+	assert.Equal(t, 0, row.FileCount)
+	assert.True(t, row.HasMedia)
+	assert.True(t, row.FilesKnown)
 }
